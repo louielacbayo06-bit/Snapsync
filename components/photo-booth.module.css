@@ -47,6 +47,34 @@
 .captureButton { width: 100%; min-height: 54px; background: #d6ff5f; color: #111126; box-shadow: 0 9px 25px rgb(214 255 95 / 13%); }
 .captureButton svg { width: 19px; height: 19px; }
 .captureButton:disabled { cursor: not-allowed; opacity: .45; box-shadow: none; }
+.flashControl { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; padding: 14px; border: 1px solid rgb(255 255 255 / 11%); border-radius: 17px; background: rgb(10 9 25 / 40%); }
+.flashHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.flashTitle { display: inline-flex; align-items: center; gap: 7px; color: #f7f4ff; font-size: .84rem; font-weight: 780; }
+.flashTitle svg { width: 18px; height: 18px; color: #d6ff5f; }
+.lightSettingsButton { padding: 4px 0; border: 0; background: transparent; color: #f34fa7; cursor: pointer; font: inherit; font-size: .7rem; font-weight: 700; }
+.flashModeChoices { display: grid; grid-template-columns: .7fr 1.25fr 1.45fr; gap: 5px; padding: 4px; border: 1px solid rgb(255 255 255 / 9%); border-radius: 12px; background: rgb(255 255 255 / 3%); }
+.flashModeChoices button, .lightSettings fieldset button { min-height: 34px; padding: 5px 7px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: #aaa6bc; cursor: pointer; font: inherit; font-size: .68rem; font-weight: 700; }
+.flashModeChoices button:disabled, .lightSettings fieldset button:disabled { cursor: not-allowed; opacity: .42; }
+.flashModeChoices .selectedFlashMode, .lightSettings fieldset .selectedLightOption { border-color: rgb(214 255 95 / 45%); background: rgb(214 255 95 / 12%); color: #eaffb1; }
+.flashOptionsRow { display: flex; align-items: center; gap: 16px; }
+.soundToggle { display: inline-flex; align-items: center; gap: 6px; color: #c4bfd2; cursor: pointer; font-size: .7rem; font-weight: 650; }
+.soundToggle input { accent-color: #d6ff5f; }
+.soundToggle input:disabled { cursor: not-allowed; }
+.lightSettings { display: grid; gap: 9px; }
+.lightSettings fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.lightSettings legend { margin-bottom: 5px; color: #a9a5bd; font-size: .65rem; font-weight: 750; }
+.lightSettings fieldset > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.lightSettings fieldset button { min-height: 31px; border-color: rgb(255 255 255 / 9%); }
+.flashHint { margin: 0; color: #ffadd8; font-size: .67rem; line-height: 1.45; }
+.lightSettingsButton:focus-visible, .flashModeChoices button:focus-visible, .lightSettings fieldset button:focus-visible, .soundToggle input:focus-visible { outline: 3px solid #d6ff5f; outline-offset: 3px; }
+.steadyLightOverlay { position: fixed; z-index: 9000; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 46%, color-mix(in srgb, var(--light-color) 25%, transparent) 76%, color-mix(in srgb, var(--light-color) 68%, transparent) 100%); box-shadow: inset 0 0 90px 16px color-mix(in srgb, var(--light-color) 48%, transparent); }
+.brightnessLow { opacity: .4; }
+.brightnessMedium { opacity: .68; }
+.brightnessHigh { opacity: .95; }
+.quickFlashOverlay { position: fixed; z-index: 10000; inset: 0; pointer-events: none; background: #fff; animation: quickFlash 300ms ease-out both; }
+.softQuickFlash { animation-name: softQuickFlash; animation-duration: 500ms; }
+@keyframes quickFlash { 0% { opacity: 0; } 3% { opacity: 1; } 48% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes softQuickFlash { 0% { opacity: 0; } 15% { opacity: .35; } 35% { opacity: .58; } 60% { opacity: .3; } 100% { opacity: 0; } }
 .secondaryActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .secondaryActions .textButton { min-width: 0; min-height: 40px; padding: 6px 8px; line-height: 1.35; }
 .timerPicker { display: flex; flex-direction: column; gap: 9px; margin: 0 0 14px; }

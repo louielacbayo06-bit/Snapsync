@@ -1,4 +1,4 @@
-export type IconName = 'camera' | 'users' | 'layout' | 'sparkles' | 'heart' | 'cloud' | 'arrow';
+export type IconName = 'camera' | 'users' | 'layout' | 'sparkles' | 'heart' | 'cloud' | 'arrow' | 'lightning';
 
 export function Icon({ name, className }: { name: IconName; className?: string }) {
   const shared = {
@@ -15,6 +15,8 @@ export function Icon({ name, className }: { name: IconName; className?: string }
   };
 
   switch (name) {
+    case 'lightning':
+      return <svg {...shared}><path d="M13.2 2.8 5.8 13h5.4l-.5 8.2L18.2 11h-5.4l.4-8.2Z" /></svg>;
     case 'camera':
       return (
         <svg {...shared}>

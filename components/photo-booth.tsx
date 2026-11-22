@@ -35,6 +35,9 @@ const FRAME_COLORS = {
 type Step = 1 | 2 | 3 | 4;
 type Layout = CaptureLayout;
 type CameraFilter = (typeof CAMERA_FILTERS)[number]['id'];
+type FlashMode = 'off' | 'quick' | 'steady';
+type LightColor = 'warm' | 'cool' | 'pink';
+type LightBrightness = 'low' | 'medium' | 'high';
 type FrameColor = keyof typeof FRAME_COLORS;
 const PRESET_FRAME_COLORS = Object.values(FRAME_COLORS).filter((color) => color.id !== 'custom');
 const PHOTO_LAYOUTS: { id: Layout; label: string; photoCount: number; description: string }[] = [
@@ -82,6 +85,12 @@ function createRoomToken() {
 
 type RoomIceServerConfig = { iceServers: RTCIceServer[]; hasTurnServer: boolean; error: string };
 const FALLBACK_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
+const FLASH_SETTINGS_KEY = 'snapsync-flash-settings-v1';
+function currentTimeMs() { return Date.now(); }
+type TorchTrack = MediaStreamTrack & {
+  getCapabilities(): MediaTrackCapabilities & { torch?: boolean };
+  applyConstraints(constraints: MediaTrackConstraints & { advanced?: Array<MediaTrackConstraintSet & { torch?: boolean }> }): Promise<void>;
+};
 
 function isAuthenticatedTurnServer(value: unknown): value is RTCIceServer {
   if (typeof value !== 'object' || value === null || !('urls' in value) || !('username' in value) || !('credential' in value)) {
@@ -228,8 +237,18 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
   const lastFinalImageSentRef = useRef('');
   const clockOffsetRef = useRef(0);
   const countdownIntervalRef = useRef<number | null>(null);
+  const captureTimeoutRef = useRef<number | null>(null);
+  const flashStartTimeoutRef = useRef<number | null>(null);
+  const flashEndTimeoutRef = useRef<number | null>(null);
   const captureScrollTimeoutRef = useRef<number | null>(null);
   const capturePhotoRef = useRef<(shotIndex?: number) => void>(() => undefined);
+  const scheduleDeviceCaptureRef = useRef<(index: number | undefined, captureAt: number) => void>(() => undefined);
+  const cameraReadyRef = useRef(false);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const steadyLightRef = useRef(false);
+  const flashCancelledForShotRef = useRef(false);
+  const torchOffTimeoutRef = useRef<number | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
   const hasSeenGuestRef = useRef(false);
   const hasSeenHostRef = useRef(false);
   const disconnectTimeoutRef = useRef<number | null>(null);
@@ -261,6 +280,19 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
   const [startingCamera, setStartingCamera] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState<0 | 3 | 5 | 10>(0);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [capturePending, setCapturePending] = useState(false);
+  const [flashMode, setFlashMode] = useState<FlashMode>('off');
+  const [flashSoundOn, setFlashSoundOn] = useState(true);
+  const [lightColor, setLightColor] = useState<LightColor>('warm');
+  const [lightBrightness, setLightBrightness] = useState<LightBrightness>('high');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchEnabled, setTorchEnabled] = useState(false);
+  const [lightSettingsOpen, setLightSettingsOpen] = useState(false);
+  const [steadyLightActive, setSteadyLightActive] = useState(false);
+  const [quickFlashActive, setQuickFlashActive] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [flashHintVisible, setFlashHintVisible] = useState(false);
+  const [flashSettingsLoaded, setFlashSettingsLoaded] = useState(false);
   const [showFinalConfirmation, setShowFinalConfirmation] = useState(false);
   const [layout, setLayout] = useState<Layout | null>(null);
   const photoLimit = layout ? PHOTO_LAYOUTS.find((option) => option.id === layout)?.photoCount ?? 0 : 0;
@@ -282,7 +314,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
   const displayNameRef = useRef(displayName);
   const stopCameraRef = useRef<() => void>(() => undefined);
   const completeRoomCaptureRef = useRef<(index: number) => void>(() => undefined);
-  displayNameRef.current = displayName;
+  const sendFinalImageRef = useRef<(image: string) => Promise<boolean>>(async () => false);
   const selectedStickers = stickers.flatMap((placement) => {
     const definition = STICKERS.find((item) => item.id === placement.stickerId);
     return definition ? [{ ...placement, definition }] : [];
@@ -292,6 +324,215 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
     videoRef.current = element;
     if (element && streamRef.current) element.srcObject = streamRef.current;
   }, []);
+
+  useEffect(() => { cameraReadyRef.current = cameraReady; }, [cameraReady]);
+  useEffect(() => { displayNameRef.current = displayName; }, [displayName]);
+  useEffect(() => { sendFinalImageRef.current = sendFinalImage; });
+
+  useEffect(() => {
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onMotionChange = (event: MediaQueryListEvent) => setReduceMotion(event.matches);
+    motionQuery.addEventListener('change', onMotionChange);
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        const saved = localStorage.getItem(FLASH_SETTINGS_KEY);
+        if (saved) {
+          const settings = JSON.parse(saved) as Partial<{ mode: FlashMode; sound: boolean; color: LightColor; brightness: LightBrightness; torch: boolean }>;
+          if (settings.mode === 'off' || settings.mode === 'quick' || settings.mode === 'steady') setFlashMode(settings.mode);
+          if (typeof settings.sound === 'boolean') setFlashSoundOn(settings.sound);
+          if (settings.color === 'warm' || settings.color === 'cool' || settings.color === 'pink') setLightColor(settings.color);
+          if (settings.brightness === 'low' || settings.brightness === 'medium' || settings.brightness === 'high') setLightBrightness(settings.brightness);
+          if (typeof settings.torch === 'boolean') setTorchEnabled(settings.torch);
+        }
+        if (!localStorage.getItem('snapsync-flash-hint-seen')) setFlashHintVisible(true);
+      } catch {
+        // Camera controls still work when storage is unavailable.
+      }
+      setReduceMotion(motionQuery.matches);
+      setFlashSettingsLoaded(true);
+    });
+    return () => { window.cancelAnimationFrame(frame); motionQuery.removeEventListener('change', onMotionChange); };
+  }, []);
+
+  useEffect(() => {
+    if (!flashSettingsLoaded) return;
+    try {
+      localStorage.setItem(FLASH_SETTINGS_KEY, JSON.stringify({ mode: flashMode, sound: flashSoundOn, color: lightColor, brightness: lightBrightness, torch: torchEnabled }));
+    } catch {
+      // Storage is optional; settings remain active for this session.
+    }
+  }, [flashMode, flashSettingsLoaded, flashSoundOn, lightBrightness, lightColor, torchEnabled]);
+
+  function applyCameraTorch(enabled: boolean) {
+    if (!torchSupported || !streamRef.current) return;
+    const track = streamRef.current.getVideoTracks()[0] as TorchTrack | undefined;
+    if (!track) return;
+    void track.applyConstraints({ advanced: [{ torch: enabled }] }).catch(() => {
+      // A camera may stop supporting torch after its capabilities were queried.
+    });
+  }
+
+  function releaseWakeLock() {
+    const lock = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (lock) void lock.release().catch(() => undefined);
+  }
+
+  function endSteadyLight() {
+    steadyLightRef.current = false;
+    setSteadyLightActive(false);
+    releaseWakeLock();
+    applyCameraTorch(false);
+  }
+
+  function beginSteadyLight() {
+    steadyLightRef.current = true;
+    setSteadyLightActive(true);
+    if (torchEnabled) applyCameraTorch(true);
+    if ('wakeLock' in navigator) {
+      void navigator.wakeLock.request('screen').then((lock) => {
+        if (!steadyLightRef.current) {
+          void lock.release().catch(() => undefined);
+          return;
+        }
+        wakeLockRef.current = lock;
+      }).catch(() => undefined);
+    }
+  }
+
+  function clearFlashTimers() {
+    if (flashStartTimeoutRef.current !== null) window.clearTimeout(flashStartTimeoutRef.current);
+    if (captureTimeoutRef.current !== null) window.clearTimeout(captureTimeoutRef.current);
+    if (flashEndTimeoutRef.current !== null) window.clearTimeout(flashEndTimeoutRef.current);
+    if (torchOffTimeoutRef.current !== null) window.clearTimeout(torchOffTimeoutRef.current);
+    flashStartTimeoutRef.current = null;
+    captureTimeoutRef.current = null;
+    flashEndTimeoutRef.current = null;
+    torchOffTimeoutRef.current = null;
+    setQuickFlashActive(false);
+    setCapturePending(false);
+    endSteadyLight();
+  }
+
+  function prepareShutterAudio() {
+    if (!flashSoundOn || typeof window === 'undefined' || !('AudioContext' in window)) return;
+    try {
+      const context = audioContextRef.current ?? (audioContextRef.current = new AudioContext());
+      if (context.state === 'suspended') void context.resume().catch(() => undefined);
+    } catch {
+      // Sound is optional and must not block capture.
+    }
+  }
+
+  function playShutterClick() {
+    if (!flashSoundOn) return;
+    try {
+      const context = audioContextRef.current;
+      if (!context || context.state !== 'running') return;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'triangle';
+      oscillator.frequency.setValueAtTime(1250, context.currentTime);
+      oscillator.frequency.exponentialRampToValueAtTime(260, context.currentTime + 0.045);
+      gain.gain.setValueAtTime(0.16, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.055);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.06);
+    } catch {
+      // Sound is optional and must not block capture.
+    }
+  }
+
+  function dismissFlashHint() {
+    setFlashHintVisible(false);
+    try { localStorage.setItem('snapsync-flash-hint-seen', '1'); } catch { /* optional */ }
+  }
+
+  function startQuickFlash() {
+    const video = videoRef.current;
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!cameraReadyRef.current || !video?.videoWidth || track?.readyState !== 'live') return;
+    setQuickFlashActive(true);
+    playShutterClick();
+    if (torchEnabled) applyCameraTorch(true);
+    if (torchEnabled) {
+      if (torchOffTimeoutRef.current !== null) window.clearTimeout(torchOffTimeoutRef.current);
+      torchOffTimeoutRef.current = window.setTimeout(() => { applyCameraTorch(false); torchOffTimeoutRef.current = null; }, 150);
+    }
+    flashEndTimeoutRef.current = window.setTimeout(() => {
+      setQuickFlashActive(false);
+      if (torchEnabled) applyCameraTorch(false);
+    }, reduceMotion ? 500 : 300);
+  }
+
+  function turnFlashOffNow() {
+    if (capturePending) flashCancelledForShotRef.current = true;
+    if (flashStartTimeoutRef.current !== null) window.clearTimeout(flashStartTimeoutRef.current);
+    if (flashEndTimeoutRef.current !== null) window.clearTimeout(flashEndTimeoutRef.current);
+    if (torchOffTimeoutRef.current !== null) window.clearTimeout(torchOffTimeoutRef.current);
+    flashStartTimeoutRef.current = null;
+    flashEndTimeoutRef.current = null;
+    torchOffTimeoutRef.current = null;
+    setQuickFlashActive(false);
+    endSteadyLight();
+    setFlashMode('off');
+  }
+
+  function scheduleDeviceCapture(index: number | undefined, captureAt: number, showCountdown = true) {
+    clearFlashTimers();
+    flashCancelledForShotRef.current = false;
+    const video = videoRef.current;
+    if (!cameraReadyRef.current || !video || !streamRef.current?.getVideoTracks().some((track) => track.readyState === 'live')) return;
+    setCapturePending(true);
+    if (flashMode === 'steady') beginSteadyLight();
+    const flashPeakMs = reduceMotion ? 175 : 80;
+    const capture = () => {
+      captureTimeoutRef.current = null;
+      setCapturePending(false);
+      capturePhotoRef.current(index);
+      endSteadyLight();
+    };
+    const remaining = Math.max(0, captureAt - currentTimeMs());
+    if (flashMode === 'quick') {
+      flashStartTimeoutRef.current = window.setTimeout(() => {
+        flashStartTimeoutRef.current = null;
+        startQuickFlash();
+      }, Math.max(0, remaining - flashPeakMs));
+    }
+    captureTimeoutRef.current = window.setTimeout(() => {
+      captureTimeoutRef.current = null;
+      setCapturePending(false);
+      if (flashMode === 'quick') {
+        // Capture at the shared timestamp, at the local flash peak.
+        if (flashCancelledForShotRef.current) {
+          capturePhotoRef.current(index);
+          endSteadyLight();
+          return;
+        }
+        capturePhotoRef.current(index);
+        endSteadyLight();
+      } else {
+        capture();
+      }
+    }, remaining);
+    if (showCountdown && remaining > 250) setCountdown(Math.ceil(remaining / 1000));
+    else setCountdown(null);
+    if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
+    if (showCountdown && remaining > 0) {
+      countdownIntervalRef.current = window.setInterval(() => {
+        const left = Math.max(0, captureAt - currentTimeMs());
+        setCountdown(left > 250 ? Math.ceil(left / 1000) : null);
+        if (left <= 0 && countdownIntervalRef.current !== null) {
+          window.clearInterval(countdownIntervalRef.current);
+          countdownIntervalRef.current = null;
+        }
+      }, 50);
+    }
+  }
+
+  useEffect(() => { scheduleDeviceCaptureRef.current = scheduleDeviceCapture; });
 
   useEffect(() => {
     if (!isDuo || !roomCode) return;
@@ -355,20 +596,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
     const scheduleRoomCapture = (index: number, captureAt: number) => {
       if (scheduledRoomCapturesRef.current.has(index)) return;
       scheduledRoomCapturesRef.current.add(index);
-      if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
-      const update = () => {
-        const remaining = captureAt - Date.now();
-        if (remaining <= 0) {
-          if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
-          countdownIntervalRef.current = null;
-          setCountdown(null);
-          capturePhotoRef.current(index);
-          return;
-        }
-        setCountdown(Math.ceil(remaining / 1000));
-      };
-      update();
-      countdownIntervalRef.current = window.setInterval(update, 50);
+      scheduleDeviceCaptureRef.current(index, captureAt);
     };
 
     const joinAndConnect = async () => {
@@ -761,7 +989,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
     }
     if (roomPhase === 'save' && createdImage && lastFinalImageSentRef.current !== createdImage) {
       lastFinalImageSentRef.current = createdImage;
-      void sendFinalImage(createdImage).then((sent) => {
+      void sendFinalImageRef.current(createdImage).then((sent) => {
         if (!sent) lastFinalImageSentRef.current = '';
       });
     }
@@ -783,9 +1011,20 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       window.clearTimeout(captureScrollTimeoutRef.current);
       captureScrollTimeoutRef.current = null;
     }
+    if (captureTimeoutRef.current !== null) window.clearTimeout(captureTimeoutRef.current);
+    if (flashStartTimeoutRef.current !== null) window.clearTimeout(flashStartTimeoutRef.current);
+    if (torchOffTimeoutRef.current !== null) window.clearTimeout(torchOffTimeoutRef.current);
+    captureTimeoutRef.current = null;
+    flashStartTimeoutRef.current = null;
+    torchOffTimeoutRef.current = null;
+    steadyLightRef.current = false;
+    setSteadyLightActive(false);
+    setCapturePending(false);
+    releaseWakeLock();
     setCountdown(null);
+    setTorchSupported(false);
   }, []);
-  stopCameraRef.current = stopCamera;
+  useEffect(() => { stopCameraRef.current = stopCamera; }, [stopCamera]);
 
   useEffect(
     () => () => {
@@ -796,6 +1035,13 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       if (captureScrollTimeoutRef.current !== null) {
         window.clearTimeout(captureScrollTimeoutRef.current);
       }
+      if (captureTimeoutRef.current !== null) window.clearTimeout(captureTimeoutRef.current);
+      if (flashStartTimeoutRef.current !== null) window.clearTimeout(flashStartTimeoutRef.current);
+      if (flashEndTimeoutRef.current !== null) window.clearTimeout(flashEndTimeoutRef.current);
+      if (torchOffTimeoutRef.current !== null) window.clearTimeout(torchOffTimeoutRef.current);
+      steadyLightRef.current = false;
+      if (wakeLockRef.current) void wakeLockRef.current.release().catch(() => undefined);
+      if (audioContextRef.current) void audioContextRef.current.close().catch(() => undefined);
     },
     [],
   );
@@ -826,9 +1072,15 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
     }
     setStartingCamera(true);
     setCameraError('');
+    if (flashMode === 'quick') prepareShutterAudio();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user' } });
       streamRef.current = stream;
+      const track = stream.getVideoTracks()[0] as TorchTrack | undefined;
+      let hasTorch = false;
+      try { hasTorch = (track?.getCapabilities() as (MediaTrackCapabilities & { torch?: boolean }) | undefined)?.torch === true; } catch { hasTorch = false; }
+      setTorchSupported(hasTorch);
+      if (!hasTorch) setTorchEnabled(false);
       setCameraReady(true);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'NotAllowedError') {
@@ -1026,27 +1278,14 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       setShowFinalConfirmation(false);
     }
     const delay = timerSeconds || 3;
-    const captureAt = Date.now() + delay * 1000;
+    const captureAt = currentTimeMs() + delay * 1000;
     await sendRoomState('capture-start', { index: shotIndex, captureAt, isRetake: shotIndex < photos.length });
     scheduleLocalRoomCapture(shotIndex, captureAt);
   }
 
   function scheduleLocalRoomCapture(index: number, captureAt: number) {
     scheduledRoomCapturesRef.current.delete(index);
-    if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
-    const update = () => {
-      const remaining = captureAt - Date.now();
-      if (remaining <= 0) {
-        if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
-        countdownIntervalRef.current = null;
-        setCountdown(null);
-        capturePhotoRef.current(index);
-      } else {
-        setCountdown(Math.ceil(remaining / 1000));
-      }
-    };
-    update();
-    countdownIntervalRef.current = window.setInterval(update, 50);
+    scheduleDeviceCapture(index, captureAt);
   }
 
   async function requestRetake(index: number) {
@@ -1105,9 +1344,9 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       }
     }
   }
-  completeRoomCaptureRef.current = (index) => {
-    void completeRoomCapture(index);
-  };
+  useEffect(() => {
+    completeRoomCaptureRef.current = (index) => { void completeRoomCapture(index); };
+  });
 
   function takePhoto(roomShotIndex?: number) {
     const video = videoRef.current;
@@ -1203,6 +1442,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       window.clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
     }
+    clearFlashTimers();
     setCountdown(null);
   }
 
@@ -1220,6 +1460,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
   }
 
   function startCapture() {
+    if (flashMode === 'quick') prepareShutterAudio();
     if (isDuo) {
       if (roomRole === 'host') {
         if (!roomParticipantDetails.some((participant) => participant.role === 'guest' && participant.cameraReady)) {
@@ -1231,25 +1472,12 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       return;
     }
     if (timerSeconds === 0) {
-      takePhoto();
+      const captureAt = currentTimeMs() + (flashMode === 'quick' ? (reduceMotion ? 175 : 80) : flashMode === 'steady' ? 350 : 0);
+      scheduleDeviceCapture(undefined, captureAt, false);
       return;
     }
     if (countdownIntervalRef.current !== null) return;
-
-    let secondsRemaining = timerSeconds;
-    setCountdown(secondsRemaining);
-    const interval = window.setInterval(() => {
-      secondsRemaining -= 1;
-      if (secondsRemaining === 0) {
-        window.clearInterval(interval);
-        countdownIntervalRef.current = null;
-        setCountdown(null);
-        capturePhotoRef.current();
-      } else {
-        setCountdown(secondsRemaining);
-      }
-    }, 1000);
-    countdownIntervalRef.current = interval;
+    scheduleDeviceCapture(undefined, currentTimeMs() + timerSeconds * 1000);
   }
 
   function captureFromButton() {
@@ -1684,6 +1912,25 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                 {cameraError && <p className={styles.errorMessage} role="alert">{cameraError}</p>}
               </div>
               <aside aria-label="Photo booth controls" className={styles.controls}>
+                <section aria-labelledby="flash-control-title" className={styles.flashControl}>
+                  <div className={styles.flashHeading}>
+                    <span className={styles.flashTitle} id="flash-control-title"><Icon name="lightning" /> Flash</span>
+                    <button aria-expanded={lightSettingsOpen} aria-controls="flash-light-settings" className={styles.lightSettingsButton} onClick={() => setLightSettingsOpen((open) => !open)} type="button">Light settings</button>
+                  </div>
+                  <div aria-label="Flash mode" className={styles.flashModeChoices} role="group">
+                    {([{ id: 'off', label: 'Off' }, { id: 'quick', label: 'Quick flash' }, { id: 'steady', label: 'Steady light' }] as const).map((choice) => <button aria-pressed={flashMode === choice.id} className={flashMode === choice.id ? styles.selectedFlashMode : ''} disabled={choice.id !== 'off' && (countdown !== null || capturePending)} key={choice.id} onClick={() => { dismissFlashHint(); if (choice.id === 'off') { turnFlashOffNow(); return; } setFlashMode(choice.id); if (choice.id === 'quick') prepareShutterAudio(); }} type="button">{choice.label}</button>)}
+                  </div>
+                  <div className={styles.flashOptionsRow}>
+                    <label className={styles.soundToggle}><input checked={flashSoundOn} disabled={countdown !== null || capturePending} onChange={(event) => { setFlashSoundOn(event.target.checked); dismissFlashHint(); }} type="checkbox" /> Sound</label>
+                    {torchSupported && <label className={styles.soundToggle}><input checked={torchEnabled} disabled={flashMode === 'off' || countdown !== null || capturePending} onChange={(event) => { setTorchEnabled(event.target.checked); if (!event.target.checked) applyCameraTorch(false); dismissFlashHint(); }} type="checkbox" /> Torch</label>}
+                  </div>
+                  {lightSettingsOpen && <div className={styles.lightSettings} id="flash-light-settings">
+                    <fieldset><legend>Light color</legend><div>{([{ id: 'warm', label: 'Warm white' }, { id: 'cool', label: 'Cool white' }, { id: 'pink', label: 'Soft pink' }] as const).map((option) => <button aria-pressed={lightColor === option.id} className={lightColor === option.id ? styles.selectedLightOption : ''} disabled={countdown !== null || capturePending} key={option.id} onClick={() => setLightColor(option.id)} type="button">{option.label}</button>)}</div></fieldset>
+                    <fieldset><legend>Brightness</legend><div>{([{ id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }] as const).map((option) => <button aria-pressed={lightBrightness === option.id} className={lightBrightness === option.id ? styles.selectedLightOption : ''} disabled={countdown !== null || capturePending} key={option.id} onClick={() => setLightBrightness(option.id)} type="button">{option.label}</button>)}</div></fieldset>
+                  </div>}
+                  {flashHintVisible && <p className={styles.flashHint} role="note">Flash is a bright light from your screen. Turn it off any time.</p>}
+                  {reduceMotion && <p className={styles.reducedMotionHint}>Reduced motion is on. Steady light is recommended.</p>}
+                </section>
                 {(!isDuo || roomRole === 'host') ? <div className={styles.captureFilterPicker}>
                   <span className={styles.controlLabel}>CAMERA FILTER</span>
                   <div className={styles.captureFilterChoices}>
@@ -1740,7 +1987,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                       <button
                         aria-pressed={timerSeconds === seconds}
                         className={timerSeconds === seconds ? styles.selectedTimer : ''}
-                        disabled={!cameraReady || countdown !== null || (photos.length >= photoLimit && selectedPhotoForRetake === null)}
+                        disabled={!cameraReady || countdown !== null || capturePending || (photos.length >= photoLimit && selectedPhotoForRetake === null)}
                         key={seconds}
                         onClick={() => setTimerSeconds(seconds)}
                         type="button"
@@ -1754,6 +2001,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                   className={styles.captureButton}
                   disabled={
                     !cameraReady ||
+                    capturePending ||
                     !layout ||
                     (isDuo && !roomParticipantDetails.some((participant) => participant.role === 'guest' && participant.cameraReady)) ||
                     (photos.length >= photoLimit && selectedPhotoForRetake === null) ||
@@ -2089,6 +2337,8 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
         )}
         {cameraError && step !== 2 && step !== 3 && <p className={styles.errorInline} role="alert">{cameraError}</p>}
       </section>
+      {steadyLightActive && <div aria-hidden="true" className={`${styles.steadyLightOverlay} ${styles[`brightness${lightBrightness[0].toUpperCase()}${lightBrightness.slice(1)}`]}`} style={{ '--light-color': lightColor === 'warm' ? '#fff0d6' : lightColor === 'cool' ? '#eaf5ff' : '#ffd8ec' } as React.CSSProperties} />}
+      {quickFlashActive && <div aria-hidden="true" className={`${styles.quickFlashOverlay} ${reduceMotion ? styles.softQuickFlash : ''}`} />}
     </main>
   );
 }
