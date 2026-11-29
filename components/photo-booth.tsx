@@ -9,7 +9,7 @@ import { CaptureLayoutPreview, type CaptureLayout } from './capture-layout-previ
 import { Icon } from './icon';
 import { PoseIdeaGuide } from './pose-idea-guide';
 import { STICKERS } from './sticker-art';
-import { FRAME_LAYOUTS, FRAME_THEMES, ThemeCardPreview, ThemedFrameSvg, type FrameLayoutId, type FrameThemeId } from './themed-frame';
+import { FRAME_LAYOUTS, FRAME_THEMES, getThemeCanvasSize, ThemeCardPreview, ThemedFrameSvg, type FrameLayoutId, type FrameThemeId } from './themed-frame';
 import styles from './photo-booth.module.css';
 
 const GALLERY_KEY = 'snapsync-gallery-v1';
@@ -302,6 +302,10 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
   const [customFrameMessage, setCustomFrameMessage] = useState('');
   const [frameThemeId, setFrameThemeId] = useState<FrameThemeId>('classic');
   const [frameName, setFrameName] = useState('');
+  const [schoolClassName, setSchoolClassName] = useState('');
+  const [cutBorderOn, setCutBorderOn] = useState(true);
+  const [designLayout, setDesignLayout] = useState<FrameLayoutId | null>(null);
+  const [themeLayoutNotice, setThemeLayoutNotice] = useState('');
 
   const [stickers, setStickers] = useState<StickerPlacement[]>([]);
   const [selectedStickerKey, setSelectedStickerKey] = useState<string | null>(null);
@@ -842,6 +846,9 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
             if (typeof state.customFrameColor === 'string') setCustomFrameColor(state.customFrameColor);
             if (typeof state.showFrameText === 'boolean') setShowFrameText(state.showFrameText);
             if (typeof state.customFrameMessage === 'string') setCustomFrameMessage(state.customFrameMessage);
+            if (typeof state.schoolClassName === 'string') setSchoolClassName(state.schoolClassName.slice(0, 30));
+            if (typeof state.cutBorderOn === 'boolean') setCutBorderOn(state.cutBorderOn);
+            if (typeof state.designLayout === 'string' && ['strip', 'doubleStrip', 'grid', 'trio', 'polaroid'].includes(state.designLayout)) setDesignLayout(state.designLayout as FrameLayoutId);
             if (Array.isArray(state.stickers)) setStickers(state.stickers as StickerPlacement[]);
             if (typeof state.layout === 'string' && PHOTO_LAYOUTS.some((option) => option.id === state.layout)) {
               setLayout(state.layout as Layout);
@@ -978,10 +985,13 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
             customFrameColor,
             showFrameText,
             customFrameMessage,
+            schoolClassName,
+            cutBorderOn,
             frameThemeId,
             frameName,
             stickers,
             layout,
+            designLayout,
             photoPositions,
           },
         },
@@ -993,7 +1003,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
         if (!sent) lastFinalImageSentRef.current = '';
       });
     }
-  }, [createdImage, customFrameColor, customFrameMessage, frameColor, frameName, frameThemeId, isDuo, layout, photoPositions, roomParticipantDetails, roomPhase, roomRole, showFrameText, stickers]);
+  }, [createdImage, customFrameColor, customFrameMessage, cutBorderOn, designLayout, frameColor, frameName, frameThemeId, isDuo, layout, photoPositions, roomParticipantDetails, roomPhase, roomRole, schoolClassName, showFrameText, stickers]);
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -1554,6 +1564,27 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       : sticker));
   }
 
+  function selectFrameTheme(nextThemeId: FrameThemeId) {
+    setFrameThemeId(nextThemeId);
+    const preferredLayout = FRAME_THEMES[nextThemeId].holidayFrame?.layout;
+    if (!preferredLayout) {
+      setDesignLayout(null);
+      setThemeLayoutNotice('');
+      return;
+    }
+    const requiredPhotos = PHOTO_LAYOUTS.find((option) => option.id === preferredLayout)?.photoCount ?? 0;
+    if (photos.length === requiredPhotos) {
+      setDesignLayout(preferredLayout);
+      if (preferredLayout !== layout) {
+        const label = PHOTO_LAYOUTS.find((option) => option.id === preferredLayout)?.label;
+        setThemeLayoutNotice(`Layout switched to ${label}.`);
+      } else setThemeLayoutNotice('');
+    } else {
+      setDesignLayout(layout);
+      setThemeLayoutNotice(`Your ${PHOTO_LAYOUTS.find((option) => option.id === layout)?.label ?? 'selected layout'} and ${photos.length} photos are kept so every slot stays filled.`);
+    }
+  }
+
   async function makeCreation() {
     if (isDuo && roomRole !== 'host') return;
     if (!photos.length || !layout || !frameSvgRef.current) return;
@@ -1568,8 +1599,8 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       const loraFamily = computedFonts.getPropertyValue('--font-lora').trim();
       const poppinsFamily = computedFonts.getPropertyValue('--font-poppins').trim();
       await Promise.all([
-        ...(['normal 104px', 'italic 104px'].map((size) => document.fonts.load(`${size} ${loraFamily}`))),
-        ...(['500 17px', '700 30px', 'italic 22px', 'italic 700 60px'].map((size) => document.fonts.load(`${size} ${poppinsFamily}`))),
+        ...(['normal 104px', 'italic 104px', 'italic 92px'].map((size) => document.fonts.load(`${size} ${loraFamily}`))),
+        ...(['500 17px', '700 30px', 'italic 22px', 'italic 700 46px', 'italic 700 48px', 'italic 700 60px', 'italic 700 84px'].map((size) => document.fonts.load(`${size} ${poppinsFamily}`))),
       ]);
       await document.fonts.ready;
       const photoNodes = Array.from(svg.querySelectorAll<SVGImageElement>('image[data-frame-photo]'));
@@ -1606,10 +1637,13 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
           node.setAttribute('href', imageCanvas.toDataURL('image/png'));
         }),
       ]);
-      if (FRAME_THEMES[frameThemeId].design || frameThemeId === 'classic') await inlineThemeFonts(svg);
-      const exportWidth = FRAME_LAYOUTS[layout].width * 2;
+      if (FRAME_THEMES[frameThemeId].design || frameThemeId === 'classic' || FRAME_THEMES[frameThemeId].holidayFrame) await inlineThemeFonts(svg);
+      const exportLayout = designLayout ?? layout;
+      const holidayCanvas = FRAME_THEMES[frameThemeId].holidayFrame?.layout === exportLayout ? FRAME_THEMES[frameThemeId].holidayFrame.canvas : null;
+      const exportWidth = holidayCanvas?.width ?? FRAME_LAYOUTS[exportLayout].width * 2;
+      const exportHeight = holidayCanvas?.height ?? FRAME_LAYOUTS[exportLayout].height * 2;
       svg.setAttribute('width', String(exportWidth));
-      svg.setAttribute('height', '3600');
+      svg.setAttribute('height', String(exportHeight));
       const svgBlob = new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml;charset=utf-8' });
       const svgUrl = URL.createObjectURL(svgBlob);
       let renderedSvg: HTMLImageElement;
@@ -1620,7 +1654,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       }
       const canvas = document.createElement('canvas');
       canvas.width = exportWidth;
-      canvas.height = 3600;
+      canvas.height = exportHeight;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Could not prepare the photo layout.');
       context.drawImage(renderedSvg, 0, 0, canvas.width, canvas.height);
@@ -1706,7 +1740,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
       ? 'Your photos are ready to customize.'
       : `${remainingPhotoCount} ${remainingPhotoCount === 1 ? 'photo' : 'photos'} left.`;
   const frameTheme = getFrameTheme(frameColor, customFrameColor);
-  const selectedLayout: FrameLayoutId = layout ?? 'strip';
+  const selectedLayout: FrameLayoutId = designLayout ?? layout ?? 'strip';
   const photoDesignClass = styles.photoDesign;
 
   return (
@@ -2107,7 +2141,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                 data-layout={selectedLayout}
                 ref={photoDesignRef}
                 style={{
-                  aspectRatio: `${FRAME_LAYOUTS[selectedLayout].width} / ${FRAME_LAYOUTS[selectedLayout].height}`,
+                  aspectRatio: `${getThemeCanvasSize(frameThemeId, selectedLayout).width} / ${getThemeCanvasSize(frameThemeId, selectedLayout).height}`,
                   width: selectedLayout === 'strip' || selectedLayout === 'trio'
                     ? 'min(285px, calc(100% - 40px))'
                     : 'min(430px, calc(100% - 40px))',
@@ -2115,6 +2149,8 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
               >
                 <ThemedFrameSvg
                   customMessage={customFrameMessage}
+                  schoolClassName={schoolClassName}
+                  cutBorderOn={cutBorderOn}
                   duoPairs={duoPhotoPairs}
                   frameColor={frameTheme.frameColor}
                   frameTextColor={frameTheme.textColor}
@@ -2205,7 +2241,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                 <h2><i>01</i> Theme</h2>
                 <p className={styles.hint}>Choose a frame style for your photos.</p>
                 <div aria-label="Theme" className={styles.frameThemePicker}>
-                  {['Classic', 'Minimal', 'Aesthetic', 'Fun', 'Seasonal'].map((group) => {
+                  {['Classic', 'Minimal', 'Aesthetic', 'Fun', 'Seasonal', 'Christmas'].map((group) => {
                     const groupThemes = (Object.keys(FRAME_THEMES) as FrameThemeId[]).filter((themeId) => FRAME_THEMES[themeId].group === group);
                     if (groupThemes.length === 0) return null;
                     return <section className={styles.frameThemeGroup} key={group}>
@@ -2216,7 +2252,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                             aria-pressed={frameThemeId === themeId}
                             className={`${styles.frameThemeChoice} ${frameThemeId === themeId ? styles.selectedFrameTheme : ''}`}
                             key={themeId}
-                            onClick={() => setFrameThemeId(themeId)}
+                            onClick={() => selectFrameTheme(themeId)}
                             type="button"
                           >
                             <ThemeCardPreview themeId={themeId} />
@@ -2227,6 +2263,7 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                     </section>;
                   })}
                 </div>
+                {themeLayoutNotice && <p aria-live="polite" className={styles.hint}>{themeLayoutNotice}</p>}
               </div>
               <div aria-disabled={frameThemeId !== 'classic'} className={`${styles.optionGroup} ${frameThemeId !== 'classic' ? styles.disabledFrameColors : ''}`}>
                 <h2><i>02</i> Frame background</h2>
@@ -2283,28 +2320,27 @@ export function PhotoBooth({ mode = 'solo', room: incomingRoom = '' }: { mode?: 
                   <span />
                 </label>
                 <p className={styles.hint}>Turn this off to keep the frame and leave its text areas blank.</p>
-                <label className={styles.sliderLabel}>
-                  Name
-                  <input
-                    className={styles.messageInput}
-                    maxLength={24}
-                    onChange={(event) => setFrameName(event.target.value)}
-                    placeholder="Your name"
-                    type="text"
-                    value={frameName}
-                  />
-                </label>
-                <label className={styles.sliderLabel}>
-                  Custom frame message
-                  <input
-                    className={styles.messageInput}
-                    maxLength={60}
-                    onChange={(event) => setCustomFrameMessage(event.target.value)}
-                    placeholder={FRAME_THEMES[frameThemeId].defaultMessage}
-                    type="text"
-                    value={customFrameMessage}
-                  />
-                </label>
+                {FRAME_THEMES[frameThemeId].holidayFrame && <>
+                  <label className={styles.sliderLabel}>
+                    School or class name
+                    <input className={styles.messageInput} maxLength={30} onChange={(event) => setSchoolClassName(event.target.value)} placeholder="Grade 3 - Christmas 2026" type="text" value={schoolClassName} />
+                  </label>
+                  <label className={styles.toggleRow}>
+                    Cut border
+                    <input checked={cutBorderOn} onChange={(event) => setCutBorderOn(event.target.checked)} type="checkbox" />
+                    <span />
+                  </label>
+                </>}
+                {!FRAME_THEMES[frameThemeId].holidayFrame && <>
+                  <label className={styles.sliderLabel}>
+                    Name
+                    <input className={styles.messageInput} maxLength={24} onChange={(event) => setFrameName(event.target.value)} placeholder="Your name" type="text" value={frameName} />
+                  </label>
+                  <label className={styles.sliderLabel}>
+                    Custom frame message
+                    <input className={styles.messageInput} maxLength={60} onChange={(event) => setCustomFrameMessage(event.target.value)} placeholder={FRAME_THEMES[frameThemeId].defaultMessage} type="text" value={customFrameMessage} />
+                  </label>
+                </>}
               </div>
               <div className={styles.optionGroup}><h2><i>05</i> Add cute or funny stickers</h2><p className={styles.hint}>Add a sticker, drag it on the preview, then resize or rotate it here.</p><div aria-label="Choose stickers to add" className={styles.stickerChoices}>{STICKERS.map((item) => <button aria-label={'Add ' + item.label + ' sticker'} aria-pressed={selectedStickers.some((sticker) => sticker.definition.id === item.id)} className={selectedStickers.some((sticker) => sticker.definition.id === item.id) ? styles.selectedSticker : ''} key={item.id} onClick={() => addSticker(item.id)} type="button"><img alt="" draggable={false} src={item.src} /><small>{item.label}</small></button>)}</div>{selectedSticker && <div className={styles.stickerAdjustments}><strong>Adjust {selectedSticker.definition.label}</strong><label className={styles.sliderLabel}>Size · {selectedSticker.size}%<input aria-label="Sticker size" max="60" min="8" onChange={(event) => updateSticker(selectedSticker.key, 'size', Number(event.target.value))} type="range" value={selectedSticker.size} /></label><label className={styles.sliderLabel}>Rotation · {selectedSticker.rotation}°<input aria-label="Sticker rotation" max="360" min="0" onChange={(event) => updateSticker(selectedSticker.key, 'rotation', Number(event.target.value))} step="5" type="range" value={selectedSticker.rotation} /></label></div>}{stickers.length > 0 && <button className={styles.removeAllStickers} onClick={() => { setStickers([]); setSelectedStickerKey(null); }} type="button">Remove all {stickers.length} stickers</button>}</div>
               {cameraError && <p className={styles.errorInline} role="alert">{cameraError}</p>}

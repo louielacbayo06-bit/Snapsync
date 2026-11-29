@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import styles from './themed-frame.module.css';
 
 export type FrameLayoutId = 'strip' | 'doubleStrip' | 'grid' | 'trio' | 'polaroid';
+export type FrameSlot = { x: number; y: number; width: number; height: number; photoIndex: number };
+type FrameLayout = { width: number; height: number; captionStart: number; slots: FrameSlot[] };
 type PhotoPosition = { x: number; y: number; zoom?: number };
 type PhotoPair = { host: string; guest: string } | undefined;
 type Background =
@@ -11,6 +13,22 @@ type Background =
   | { type: 'gradient'; stops: { color: string; offset: string }[] };
 type EditorialDesign = { kind: 'editorial'; ink: string; labels: [string, string, string]; quote: string; times?: boolean };
 type ThemeDesign = EditorialDesign | { kind: 'groovy' } | { kind: 'neon' } | { kind: 'scrapbook' } | { kind: 'sakura' } | { kind: 'tropical' } | { kind: 'christmas' };
+type ChristmasDesignKind = 'santa-suit' | 'snowman' | 'gingerbread' | 'holly-polaroid' | 'candy-cane' | 'tree-lights' | 'cozy-sweater';
+type HolidayDrawContext = { width: number; height: number; slots: FrameSlot[] };
+type HolidayFrameSpec = {
+  kind: ChristmasDesignKind;
+  layout: FrameLayoutId;
+  canvas: { width: number; height: number };
+  slots: FrameSlot[];
+  title: string;
+  titlePositions: { x: number; y: number }[];
+  titleMaxWidth: number;
+  titleFontSize: number;
+  titleWeight: number;
+  titleItalic: boolean;
+  cutBorderWidth: 6 | 8;
+  drawDecorations: (context: HolidayDrawContext) => ReactNode;
+};
 type ThemeDecoration =
   | { kind: 'bunting'; colors: string[] }
   | { kind: 'confetti'; colors: string[]; count: number; seed: number }
@@ -38,6 +56,7 @@ type ThemeConfig = {
   defaultMessage: string;
   subtitle: string;
   design?: ThemeDesign;
+  holidayFrame?: HolidayFrameSpec;
 };
 
 const editorialDesign = (ink: string, labels: [string, string, string], quote: string, times = false): EditorialDesign => ({ kind: 'editorial', ink, labels, quote, times });
@@ -210,15 +229,61 @@ export const FRAME_THEMES: Record<string, ThemeConfig> = {
     slotStyle: { borderColor: '#D62838', borderWidth: 10, cornerRadius: 22, fill: '#FFFBF0' },
     textColors: { primary: '#FFF6E2', secondary: '#E2C36B' }, fonts: { title: 'var(--font-lora), Georgia, serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' }, decorations: [], defaultMessage: 'Merry & Bright', subtitle: '', design: { kind: 'christmas' },
   },
+  'santa-suit': {
+    id: 'santa-suit', label: 'Santa suit', group: 'Christmas', background: { type: 'solid', color: '#C41E2E' },
+    slotStyle: { borderColor: '#F7F8FC', borderWidth: 8, cornerRadius: 10, fill: '#FFFFFF' },
+    textColors: { primary: '#FFFFFF', secondary: '#F7F8FC' }, fonts: { title: 'var(--font-poppins), Arial, sans-serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' },
+    decorations: [], defaultMessage: 'Merry Christmas!', subtitle: '',
+    holidayFrame: { kind: 'santa-suit', layout: 'strip', canvas: { width: 600, height: 1800 }, slots: [270, 590, 910, 1230].map((y, photoIndex) => ({ x: 40, y, width: 520, height: 300, photoIndex })), title: 'Merry Christmas!', titlePositions: [{ x: 285, y: 178 }], titleMaxWidth: 510, titleFontSize: 46, titleWeight: 700, titleItalic: true, cutBorderWidth: 6, drawDecorations: (context) => <ChristmasDecorations kind="santa-suit" {...context} /> },
+  },
+  snowman: {
+    id: 'snowman', label: 'Snowman', group: 'Christmas', background: { type: 'gradient', stops: [{ color: '#96CDF5', offset: '0%' }, { color: '#E8F3FD', offset: '100%' }] },
+    slotStyle: { borderColor: '#78AAE1', borderWidth: 10, cornerRadius: 30, fill: '#FFFFFF' },
+    textColors: { primary: '#FFFFFF', secondary: '#466EBE', outline: '#466EBE' }, fonts: { title: 'var(--font-poppins), Arial, sans-serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' },
+    decorations: [], defaultMessage: 'Happy Holidays!', subtitle: '',
+    holidayFrame: { kind: 'snowman', layout: 'grid', canvas: { width: 1200, height: 1800 }, slots: [0, 1, 2, 3].map((photoIndex) => ({ x: photoIndex % 2 ? 615 : 50, y: photoIndex < 2 ? 160 : 800, width: 535, height: 620, photoIndex })), title: 'Happy Holidays!', titlePositions: [{ x: 600, y: 112 }], titleMaxWidth: 1100, titleFontSize: 84, titleWeight: 700, titleItalic: true, cutBorderWidth: 8, drawDecorations: (context) => <ChristmasDecorations kind="snowman" {...context} /> },
+  },
+  gingerbread: {
+    id: 'gingerbread', label: 'Gingerbread', group: 'Christmas', background: { type: 'solid', color: '#B06E40' },
+    slotStyle: { borderColor: '#FFFFFF', borderWidth: 8, cornerRadius: 26, fill: '#FFF6E2' },
+    textColors: { primary: '#FFFFFF', secondary: '#784222', outline: '#784222' }, fonts: { title: 'var(--font-poppins), Arial, sans-serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' },
+    decorations: [], defaultMessage: 'Merry Christmas!', subtitle: '',
+    holidayFrame: { kind: 'gingerbread', layout: 'trio', canvas: { width: 600, height: 1800 }, slots: [236, 676, 1116].map((y, photoIndex) => ({ x: 40, y, width: 520, height: 412, photoIndex })), title: 'Merry Christmas!', titlePositions: [{ x: 300, y: 110 }, { x: 300, y: 182 }], titleMaxWidth: 530, titleFontSize: 60, titleWeight: 700, titleItalic: true, cutBorderWidth: 6, drawDecorations: (context) => <ChristmasDecorations kind="gingerbread" {...context} /> },
+  },
+  'holly-polaroid': {
+    id: 'holly-polaroid', label: 'Holly Polaroid', group: 'Christmas', background: { type: 'solid', color: '#FFFDF9' },
+    slotStyle: { borderColor: 'transparent', borderWidth: 0, cornerRadius: 0, fill: '#FFFFFF' },
+    textColors: { primary: '#C42030', secondary: '#2E8250' }, fonts: { title: 'var(--font-lora), Georgia, serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' },
+    decorations: [], defaultMessage: 'Merry Christmas', subtitle: '',
+    holidayFrame: { kind: 'holly-polaroid', layout: 'polaroid', canvas: { width: 1039, height: 1264 }, slots: [{ x: 53, y: 53, width: 933, height: 933, photoIndex: 0 }], title: 'Merry Christmas', titlePositions: [{ x: 520, y: 1100 }], titleMaxWidth: 930, titleFontSize: 92, titleWeight: 400, titleItalic: true, cutBorderWidth: 6, drawDecorations: (context) => <ChristmasDecorations kind="holly-polaroid" {...context} /> },
+  },
+  'candy-cane': {
+    id: 'candy-cane', label: 'Candy cane', group: 'Christmas', background: { type: 'solid', color: '#ECFAF2' },
+    slotStyle: { borderColor: '#D62838', borderWidth: 6, cornerRadius: 14, fill: '#FFFFFF' },
+    textColors: { primary: '#C42030', secondary: '#2E8250' }, fonts: { title: 'var(--font-poppins), Arial, sans-serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' },
+    decorations: [], defaultMessage: 'Merry Christmas!', subtitle: '',
+    holidayFrame: { kind: 'candy-cane', layout: 'doubleStrip', canvas: { width: 1200, height: 1800 }, slots: [0, 1, 2, 3].flatMap((photoIndex) => [{ x: 60, y: 190 + photoIndex * 352, width: 480, height: 330, photoIndex }, { x: 660, y: 190 + photoIndex * 352, width: 480, height: 330, photoIndex }]), title: 'Merry Christmas!', titlePositions: [{ x: 300, y: 118 }, { x: 900, y: 118 }], titleMaxWidth: 490, titleFontSize: 46, titleWeight: 700, titleItalic: true, cutBorderWidth: 8, drawDecorations: (context) => <ChristmasDecorations kind="candy-cane" {...context} /> },
+  },
+  'tree-lights': {
+    id: 'tree-lights', label: 'Tree lights', group: 'Christmas', background: { type: 'solid', color: '#0E4434' },
+    slotStyle: { borderColor: '#F4C440', borderWidth: 8, cornerRadius: 18, fill: '#FFFBF0' },
+    textColors: { primary: '#FFF6E2', secondary: '#F4C440' }, fonts: { title: 'var(--font-lora), Georgia, serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' },
+    decorations: [], defaultMessage: 'Merry Christmas', subtitle: '',
+    holidayFrame: { kind: 'tree-lights', layout: 'strip', canvas: { width: 600, height: 1800 }, slots: [250, 572, 894, 1216].map((y, photoIndex) => ({ x: 40, y, width: 520, height: 300, photoIndex })), title: 'Merry Christmas', titlePositions: [{ x: 300, y: 170 }], titleMaxWidth: 540, titleFontSize: 70, titleWeight: 400, titleItalic: true, cutBorderWidth: 6, drawDecorations: (context) => <ChristmasDecorations kind="tree-lights" {...context} /> },
+  },
+  'cozy-sweater': {
+    id: 'cozy-sweater', label: 'Cozy sweater', group: 'Christmas', background: { type: 'solid', color: '#BA2630' },
+    slotStyle: { borderColor: '#FFF6E2', borderWidth: 8, cornerRadius: 12, fill: '#FFFAEE' },
+    textColors: { primary: '#FFF6E2', secondary: '#226E4C' }, fonts: { title: 'var(--font-poppins), Arial, sans-serif', body: 'var(--font-poppins), Arial, sans-serif', footer: 'var(--font-lora), Georgia, serif' },
+    decorations: [], defaultMessage: 'Merry Christmas', subtitle: '',
+    holidayFrame: { kind: 'cozy-sweater', layout: 'strip', canvas: { width: 600, height: 1800 }, slots: [270, 590, 910, 1230].map((y, photoIndex) => ({ x: 40, y, width: 520, height: 300, photoIndex })), title: 'Merry Christmas', titlePositions: [{ x: 300, y: 210 }], titleMaxWidth: 540, titleFontSize: 48, titleWeight: 700, titleItalic: true, cutBorderWidth: 6, drawDecorations: (context) => <ChristmasDecorations kind="cozy-sweater" {...context} /> },
+  },
 };
 
 export type FrameThemeId = keyof typeof FRAME_THEMES;
 export type ThemedFrameSticker = { key: string; src: string; x: number; y: number; size: number; rotation: number };
 
 const HEIGHT = 1800;
-
-type FrameSlot = { x: number; y: number; width: number; height: number; photoIndex: number };
-type FrameLayout = { width: number; height: number; captionStart: number; slots: FrameSlot[] };
 
 export const FRAME_LAYOUTS: Record<FrameLayoutId, FrameLayout> = {
   strip: {
@@ -260,6 +325,11 @@ export const FRAME_LAYOUTS: Record<FrameLayoutId, FrameLayout> = {
     slots: [{ x: 90, y: 90, width: 1020, height: 1410, photoIndex: 0 }],
   },
 };
+
+export function getThemeCanvasSize(themeId: FrameThemeId, layoutId: FrameLayoutId) {
+  const holiday = FRAME_THEMES[themeId].holidayFrame;
+  return holiday?.layout === layoutId ? holiday.canvas : FRAME_LAYOUTS[layoutId];
+}
 
 function getFrameLayout(layoutId: FrameLayoutId, themeId: FrameThemeId, showText: boolean): FrameLayout {
   const layout = FRAME_LAYOUTS[layoutId];
@@ -706,6 +776,61 @@ function SlotArtwork({ design, slot }: { design: ThemeDesign; slot: FrameSlot })
   return null;
 }
 
+function ChristmasDecorations({ kind, width, height, slots }: { kind: ChristmasDesignKind; width: number; height: number; slots: FrameSlot[] }) {
+  const seed = (index: number) => { const value = Math.sin((index + 1) * 127.1 + kind.length * 311.7) * 43758.5453; return value - Math.floor(value); };
+  const outside = (x: number, y: number) => !slots.some((slot) => x >= slot.x - 32 && x <= slot.x + slot.width + 32 && y >= slot.y - 32 && y <= slot.y + slot.height + 32);
+  if (kind === 'santa-suit') return <g aria-hidden="true">
+    {Array.from({ length: 60 }, (_, i) => { const x=seed(i)*width, y=seed(i+90)*height; return outside(x,y) ? <circle key={`dot-${i}`} cx={x} cy={y} r={2 + seed(i + 180) * 2} fill="#FFF" opacity=".5" /> : null; })}
+    <path fill="#F7F8FC" d={`M0 0H${width}V82H0Z`} />{Array.from({ length: 18 }, (_, i) => <circle key={`fur-${i}`} cx={i * 34 + 17} cy="82" r="22" fill="#F7F8FC" />)}
+    <path fill="#18181C" d={`M0 1590H${width}V1690H0Z`} /><rect fill="#F4C440" height="136" rx="14" stroke="#BE8C1E" strokeWidth="4" width="148" x="226" y="1572"/><rect fill="#18181C" height="80" rx="8" width="96" x="252" y="1600"/><rect fill="#F4C440" height="56" rx="5" width="76" x="262" y="1612"/>
+    <path fill="#F7F8FC" d={`M0 1728H${width}V${height}H0Z`} />{Array.from({ length: 18 }, (_, i) => <circle key={`bottom-${i}`} cx={i * 34 + 17} cy="1728" r="22" fill="#F7F8FC" />)}
+    <g transform="translate(0 0)"><path d="M486 266 566 266 548 206 520 168 500 176Z" fill="#D62032" stroke="#780A18" strokeWidth="3"/><rect fill="#F7F8FC" height="30" rx="14" stroke="#BEC0CD" width="100" x="476" y="262"/><circle cx="520" cy="172" fill="#F7F8FC" r="20"/></g>
+  </g>;
+  if (kind === 'snowman') return <g aria-hidden="true">
+    {Array.from({ length: 40 }, (_, i) => { const x = seed(i) * width; const y = seed(i + 80) * height; const r = 14 + seed(i + 160) * 14; return outside(x, y) ? <g key={i} transform={`translate(${x} ${y})`} stroke="#FFF" strokeWidth="3" opacity=".75">{Array.from({ length: 3 }, (_, arm) => <path key={arm} d={`M0 ${-r}V${r}`} transform={`rotate(${arm * 60})`} />)}</g> : null; })}
+    <path d={`M0 1600Q160 1566 320 1600T640 1600T960 1600T${width} 1600V${height}H0Z`} fill="#F6FAFF"/><path d={`M0 1690Q160 1664 320 1690T640 1690T960 1690T${width} 1690V${height}H0Z`} fill="#DCEAFA"/>
+    {[80, width - 80].map((x) => <g key={x} fill="#256347"><path d={`M${x} 1635l-42 76h84zM${x} 1660l-50 80h100z`} /></g>)}
+    <g stroke="#BED0E6" strokeWidth="3"><circle cx="600" cy="1688" r="100" fill="#FFF"/><circle cx="600" cy="1575" r="74" fill="#FFF"/><circle cx="600" cy="1494" r="54" fill="#FFF"/></g>
+    <path d="M552 1444h96v-16h-96zM564 1397h72v47h-72z" fill="#151515"/><path d="M564 1428h72v10h-72z" fill="#D62838"/><path d="m648 1490 42 12-42 12z" fill="#F28A36"/><circle cx="582" cy="1481" r="5"/><circle cx="618" cy="1481" r="5"/><path d="M590 1510q10 10 20 0" fill="none" stroke="#151515" strokeWidth="4"/><path d="M548 1540q52 24 104 0v22q-52 24-104 0z" fill="#D62838"/><circle cx="600" cy="1580" r="6" fill="#151515"/><circle cx="600" cy="1610" r="6" fill="#151515"/>
+    <path d="M530 1560l-70-35m210 35 70-35" stroke="#80542E" strokeWidth="8"/>
+  </g>;
+  if (kind === 'gingerbread') return <g aria-hidden="true">
+    {Array.from({ length: 140 }, (_, i) => <circle key={i} cx={seed(i) * width} cy={seed(i + 170) * height} r={2 + seed(i + 300) * 3} fill="#965830" opacity=".55" />)}
+    <rect x="14" y="14" width={width - 28} height={height - 28} rx="18" fill="none" stroke="#FFF" strokeWidth="7" strokeDasharray="24 5 5 5" />
+    {['#D6283C', '#3CAA5A', '#FFC83C', '#FF8CB4', '#5AA0F0'].map((color, i) => <g key={color}><path d={`M${96 + i * 86} 1730h64v24q0 20-32 20t-32-20z`} fill={color}/><circle cx={128 + i * 86} cy="1743" r="2" fill="#FFF"/><circle cx={142 + i * 86} cy="1752" r="2" fill="#FFF"/></g>)}
+    {[48, 552].map((x) => <g key={x} transform={`translate(${x} 1742)`}><circle r="36" fill="#FFF" stroke="#D6283C" strokeWidth="4"/>{Array.from({ length: 8 }, (_, i) => <path key={i} d="M0 0 32-12A34 34 0 0 1 22 25Z" fill="#D6283C" transform={`rotate(${i * 45})`}/>)}</g>)}
+  </g>;
+  if (kind === 'holly-polaroid') return <g aria-hidden="true">
+    {[[86, 86], [950, 950]].map(([x, y], group) => <g key={group} transform={`translate(${x} ${y})`}><path d="M0 0Q-54-58-45-10Q-42 16 0 0Q48-68 48-20Q44 8 0 0Q0 50 30 39Q44 28 0 0Z" fill="#2E8250" stroke="#1C6139" strokeWidth="3"/><circle cx="-8" cy="4" r="10" fill="#C42030"/><circle cx="13" cy="9" r="10" fill="#C42030"/><circle cx="4" cy="-11" r="10" fill="#C42030"/><circle cx="-11" cy="1" r="3" fill="#FFD9D9"/></g>)}
+    <path d="M250 1168h180M610 1168h180" stroke="#2E8250" strokeWidth="4"/>{[470, 520, 570].map(x => <circle key={x} cx={x} cy="1169" r="14" fill="#C42030"/>)}<path d="m520 1182 8 18 20 2-15 13 4 20-17-10-17 10 4-20-15-13 20-2z" fill="#F4C440"/>
+    {[[150,1050],[890,1210],[130,1210],[910,1050]].map(([x,y], i) => <g key={i} transform={`translate(${x} ${y})`} stroke="#78AAE1" strokeWidth="3">{[0,60,120].map(a => <path key={a} d="M0-12V12" transform={`rotate(${a})`}/>)}</g>)}
+  </g>;
+  if (kind === 'candy-cane') return <g aria-hidden="true">
+    {[0, 600].map((offset) => <g key={offset}>
+      <rect x={offset + 30} y="30" width="540" height="1740" fill="none" stroke="#D62838" strokeWidth="3"/>
+      {Array.from({ length: 16 }, (_, i) => <path key={`top-${i}`} d={`M${offset + i * 36} 0h34l-34 34z`} fill={i % 2 ? '#FFF' : '#D62838'}/>)}
+      {Array.from({ length: 50 }, (_, i) => <Fragment key={i}><path d={`M${offset} ${i*36}h34l-34 34z`} fill={i%2?'#FFF':'#D62838'}/><path d={`M${offset+566} ${i*36}h34l-34 34z`} fill={i%2?'#FFF':'#D62838'}/></Fragment>)}
+      {Array.from({ length: 16 }, (_, i) => <path key={`bottom-${i}`} d={`M${offset + i * 36} ${height}h34l-34-34z`} fill={i % 2 ? '#FFF' : '#D62838'}/>)}
+      {[150,300,450].map((x,i) => <g key={x}><path d={`M${offset+x} 1670v80`} stroke="#FFF" strokeWidth="7"/><circle cx={offset+x} cy="1640" r="48" fill="#FFF" stroke="#D62838" strokeWidth="4"/><path d={`M${offset+x} 1640q30-34 38 0t-38 0q-30 34-38 0t38 0`} fill="none" stroke={['#D62838','#3CAA5A','#FF8CB4'][i]} strokeWidth="5"/></g>)}
+    </g>)}</g>;
+  if (kind === 'tree-lights') return <g aria-hidden="true">
+    {Array.from({ length: 46 }, (_, i) => { const x=seed(i)*width, y=seed(i+50)*height; return outside(x,y) ? <circle key={`dot-${i}`} cx={x} cy={y} r="2.5" fill="#FFF" opacity=".6"/> : null; })}
+    <path d={`M0 40Q150 74 300 40T${width} 40`} fill="none" stroke="#D62838" strokeWidth="5"/>
+    {Array.from({ length: 12 }, (_, i) => { const x=24+i*52; const y=40+34*Math.sin(x/600*Math.PI*2); return <g key={i}><circle cx={x} cy={y} r="14" fill={['#D62838','#F4C440','#78AAE1','#3CAA5A','#FF8CB4'][i%5]} opacity=".28"/><circle cx={x} cy={y} r="8" fill={['#D62838','#F4C440','#78AAE1','#3CAA5A','#FF8CB4'][i%5]}/><rect x={x-3} y={y-12} width="6" height="5" fill="#B8B8B8"/></g>;})}
+    <path d="m300 1530 10 22 24 2-18 16 5 23-21-12-21 12 5-23-18-16 24-2z" fill="#F4C440"/>
+    {[{x:50,w:110,h:100,c:'#D62838',r:'#F4C440'},{x:170,w:100,h:140,c:'#3978C5',r:'#FFF'},{x:280,w:120,h:90,c:'#F4C440',r:'#D62838'},{x:410,w:130,h:120,c:'#226E4C',r:'#FF8CB4'}].map((g,i)=><g key={i}><rect x={g.x} y={1720-g.h} width={g.w} height={g.h} fill={g.c}/><path d={`M${g.x+g.w/2} ${1720-g.h}v${g.h}M${g.x} ${1720-g.h/2}h${g.w}`} stroke={g.r} strokeWidth="12"/><path d={`M${g.x+g.w/2-14} ${1720-g.h+4}q-30-25-30 0q12 14 30 0q30-25 30 0q-12 14-30 0`} fill="none" stroke={g.r} strokeWidth="8"/></g>)}
+  </g>;
+  return <g aria-hidden="true">
+    <path d={`M0 0H${width}V40H0Z`} fill="#226E4C"/>{Array.from({length:15},(_,i)=><path key={`t${i}`} d={`M${i*40} 0h20l20 40h-20z`} fill="#FFF6E2"/>)}
+    <rect y="40" width={width} height="70" fill="#1E3260"/>{Array.from({length:12},(_,i)=><g key={`d${i}`}><path d={`m${i*50+25} 48 17 27-17 27-17-27z`} fill="#FFF6E2"/><circle cx={i*50+25} cy="75" r="3" fill="#1E3260"/></g>)}
+    <path d={`M0 110H${width}V150H0Z`} fill="#226E4C"/>{Array.from({length:15},(_,i)=><path key={`b${i}`} d={`M${i*40} 110h20l20 40h-20z`} fill="#FFF6E2"/>)}
+    <path d={`M0 1580H${width}V1630H0Z`} fill="#226E4C"/>{Array.from({length:15},(_,i)=><path key={`bt${i}`} d={`M${i*40} 1580h20l20 50h-20z`} fill="#FFF6E2"/>)}
+    <rect y="1630" width={width} height="90" fill="#1E3260"/>{Array.from({length:12},(_,i)=><path key={`bd${i}`} d={`m${i*50+25} 1636 17 27-17 27-17-27z`} fill="#FFF6E2"/>)}
+    <path d={`M0 1720H${width}V1770H0Z`} fill="#226E4C"/>{Array.from({length:15},(_,i)=><path key={`bb${i}`} d={`M${i*40} 1720h20l20 50h-20z`} fill="#FFF6E2"/>)}
+    {[60,300,540].map(x=><g key={x} transform={`translate(${x} 1560)`} stroke="#FFF6E2" strokeWidth="3">{[0,60,120].map(a=><path key={a} d="M0-10V10" transform={`rotate(${a})`}/>)}</g>)}
+  </g>;
+}
+
 export function ThemedFrameSvg({
   themeId,
   layoutId,
@@ -716,6 +841,8 @@ export function ThemedFrameSvg({
   duoPairs,
   stickers,
   customMessage,
+  schoolClassName,
+  cutBorderOn,
   name,
   showText,
   svgRef,
@@ -729,16 +856,23 @@ export function ThemedFrameSvg({
   duoPairs: PhotoPair[];
   stickers: ThemedFrameSticker[];
   customMessage: string;
+  schoolClassName: string;
+  cutBorderOn: boolean;
   name: string;
   showText: boolean;
   svgRef: React.RefObject<SVGSVGElement | null>;
 }) {
   const theme = FRAME_THEMES[themeId];
-  const layout = getFrameLayout(layoutId, themeId, showText);
+  const holiday = theme.holidayFrame;
+  const holidayLayoutMatches = Boolean(holiday && holiday.layout === layoutId);
+  const baseLayout = getFrameLayout(layoutId, themeId, showText);
+  const layout = holidayLayoutMatches && holiday
+    ? { ...baseLayout, width: holiday.canvas.width, height: holiday.canvas.height, slots: holiday.slots }
+    : baseLayout;
   const width = layout.width;
   const height = layout.height;
   const background = themeId === 'classic' ? frameColor : theme.background.type === 'solid' ? theme.background.color : `url(#${theme.id}-background)`;
-  const title = customMessage.trim() || (themeId === 'birthday' && name.trim()
+  const title = holiday ? schoolClassName.trim() || holiday.title : customMessage.trim() || (themeId === 'birthday' && name.trim()
     ? `HAPPY BIRTHDAY, ${name.trim()}!`
     : theme.defaultMessage);
   const isBirthday = themeId === 'birthday' && !customMessage.trim();
@@ -781,6 +915,12 @@ export function ThemedFrameSvg({
       {layoutId === 'doubleStrip' && <path d={`M${width / 2} 0v${height}`} fill="none" stroke={theme.textColors.primary} strokeDasharray="12 12" strokeOpacity=".6" strokeWidth="2" />}
 
       {theme.design && <DesignHeader design={theme.design} layout={layout} showText={showText} />}
+      {holiday && holidayLayoutMatches && showText && <g textAnchor="middle">
+        {(holiday.kind === 'gingerbread' && !schoolClassName.trim()
+          ? [{ text: 'Merry', position: holiday.titlePositions[0] }, { text: 'Christmas!', position: holiday.titlePositions[1] }]
+          : [{ text: schoolClassName.trim() || holiday.title, position: holiday.titlePositions[0] }]
+        ).map(({ text, position }, index) => <text key={index} fill={theme.textColors.primary} fontFamily={theme.fonts.title} fontSize={Math.min(holiday.titleFontSize, holiday.titleMaxWidth / Math.max(1, text.length * 0.58))} fontStyle={holiday.titleItalic ? 'italic' : undefined} fontWeight={holiday.titleWeight} paintOrder="stroke" stroke={theme.textColors.outline ?? 'none'} strokeLinejoin="round" strokeWidth={theme.textColors.outline ? 8 : 0} x={position.x} y={position.y}>{text}</text>)}
+      </g>}
       {!theme.design && showText && (
         <g textAnchor="middle">
           {themeId === 'classic' ? null : themeId === 'birthday' && isBirthday ? (
@@ -832,6 +972,7 @@ export function ThemedFrameSvg({
 
       {theme.decorations.filter((decoration) => ['balloons', 'cake', 'comic', 'butterflies', 'hearts', 'interlocking-hearts', 'rainbow'].includes(decoration.kind)).map((decoration, index) => <OverlayDecoration decoration={decoration} key={`overlay-${index}`} layout={layout} />)}
       {theme.design && <DesignFooter customMessage={customMessage} defaultMessage={theme.defaultMessage} design={theme.design} layout={layout} showText={showText} />}
+      {holiday && holidayLayoutMatches && holiday.drawDecorations({ width, height, slots: layout.slots })}
       {!theme.design && themeId === 'funny' && showText && <g aria-hidden="true"><rect fill="#111111" height={Math.min(88, captionHeight * 0.25)} rx="12" width={width * 0.86} x={width * 0.07} y={layout.captionStart + captionHeight * 0.35} /><text fill="#FFE23C" fontFamily="Arial, sans-serif" fontSize={Math.min(43, captionHeight * 0.13)} fontWeight="900" textAnchor="middle" x={width / 2} y={layout.captionStart + captionHeight * 0.35 + Math.min(58, captionHeight * 0.17)}>CAUGHT IN 4K</text><text fill="#111111" fontFamily="Georgia, serif" fontSize={Math.min(50, captionHeight * 0.15)} fontStyle="italic" textAnchor="middle" x={width / 2} y={footerY}>SnapSync</text></g>}
       {!theme.design && showText && footerTitle && <g aria-hidden="true"><text fill={theme.textColors.primary} fontFamily={theme.fonts.footer} fontSize={Math.min(themeId === 'y2k' ? 72 : 54, captionHeight * 0.18)} fontStyle="italic" paintOrder="stroke" stroke={theme.textColors.outline ?? 'none'} strokeWidth={theme.textColors.outline ? 5 : 0} textAnchor="middle" x={width / 2} y={footerY}>{footerTitle}</text>{themeId === 'y2k' && <text fill={theme.textColors.primary} fontFamily={theme.fonts.body} fontSize={Math.min(25, captionHeight * 0.07)} fontWeight="800" paintOrder="stroke" stroke={theme.textColors.outline} strokeWidth="5" textAnchor="middle" x={width / 2} y={footerY + Math.min(48, captionHeight * 0.14)}>{theme.subtitle}</text>}</g>}
       {!theme.design && themeId === 'birthday' && showText && <text fill={theme.textColors.secondary} fontFamily={theme.fonts.footer} fontSize={Math.min(22, captionHeight * 0.07)} fontStyle="italic" fontWeight="700" textAnchor="middle" x={width / 2} y={height - 18}>{theme.subtitle}</text>}
@@ -843,17 +984,16 @@ export function ThemedFrameSvg({
         const y = height * sticker.y / 100;
         return <image data-frame-sticker={sticker.key} href={sticker.src} key={sticker.key} preserveAspectRatio="xMidYMid meet" transform={`rotate(${sticker.rotation} ${x} ${y})`} width={size} height={size} x={x - size / 2} y={y - size / 2} />;
       })}
+      {holiday && cutBorderOn && <rect data-cut-border="true" fill="none" height={height - holiday.cutBorderWidth} pointerEvents="none" stroke="#111111" strokeWidth={holiday.cutBorderWidth} width={width - holiday.cutBorderWidth} x={holiday.cutBorderWidth / 2} y={holiday.cutBorderWidth / 2} />}
     </svg>
   );
 }
 
 export function ThemeCardPreview({ themeId }: { themeId: FrameThemeId }) {
   const theme = FRAME_THEMES[themeId];
+  const slotCount = theme.holidayFrame?.slots.length ?? 4;
   const background = theme.background.type === 'solid' ? theme.background.color : `linear-gradient(${theme.background.stops.map((stop) => `${stop.color} ${stop.offset}`).join(', ')})`;
-  return <span aria-hidden="true" className={styles.themeCardPreview} style={{ background }}>
-    <i style={{ backgroundColor: theme.slotStyle.fill, borderColor: theme.slotStyle.borderColor, borderRadius: theme.slotStyle.cornerRadius / 5 }} />
-    <i style={{ backgroundColor: theme.slotStyle.fill, borderColor: theme.slotStyle.borderColor, borderRadius: theme.slotStyle.cornerRadius / 5 }} />
-    <i style={{ backgroundColor: theme.slotStyle.fill, borderColor: theme.slotStyle.borderColor, borderRadius: theme.slotStyle.cornerRadius / 5 }} />
-    <i style={{ backgroundColor: theme.slotStyle.fill, borderColor: theme.slotStyle.borderColor, borderRadius: theme.slotStyle.cornerRadius / 5 }} />
+  return <span aria-hidden="true" className={styles.themeCardPreview} style={{ background, gridTemplateRows: `1fr repeat(${Math.min(slotCount, 8)}, 8px) 1fr` }}>
+    {Array.from({ length: Math.min(slotCount, 8) }, (_, index) => <i key={index} style={{ backgroundColor: theme.slotStyle.fill, borderColor: theme.slotStyle.borderColor, borderRadius: theme.slotStyle.cornerRadius / 5 }} />)}
   </span>;
 }
